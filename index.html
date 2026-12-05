@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivi des cadeaux</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px 16px; background: #f5f6f8; color: #20242b; }
+    main { max-width: 850px; margin: 0 auto; background: white; padding: 28px; border-radius: 16px; box-shadow: 0 8px 30px #17203312; }
+    h1 { margin: 0 0 8px; font-size: clamp(1.5rem, 4vw, 2rem); }
+    p { margin: 0 0 22px; color: #626b78; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 500px; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid #e8ebef; text-align: left; }
+    th { color: #596273; font-size: .9rem; font-weight: 650; background: #fafbfc; }
+    th:last-child, td.price-cell { text-align: right; }
+    input { width: 100%; padding: 10px 11px; border: 1px solid #d9dee6; border-radius: 8px; font: inherit; background: white; }
+    input:focus { outline: 2px solid #9bbcfb; border-color: #5b8def; }
+    input.price { max-width: 130px; text-align: right; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    button { border: 0; border-radius: 9px; padding: 10px 15px; font: inherit; font-weight: 600; cursor: pointer; }
+    .add { background: #202f49; color: white; }
+    .clear { background: #eef1f5; color: #354052; }
+    .delete { background: transparent; color: #a13d3d; padding: 7px 9px; }
+    tfoot td { border-bottom: 0; padding-top: 18px; font-weight: 750; font-size: 1.08rem; }
+    #total { font-variant-numeric: tabular-nums; }
+    .hint { margin-top: 14px; font-size: .85rem; color: #77808d; }
+    @media (max-width: 520px) { main { padding: 20px 14px; } body { padding: 14px 8px; } }
+    form { display: grid; grid-template-columns: 1fr 1.5fr 120px; gap: 10px; margin-bottom: 8px; }
+    label { font-size: .85rem; font-weight: 600; color: #596273; }
+    label input { margin-top: 4px; font-weight: 400; color: #20242b; }
+    .form-actions { grid-column: 1 / -1; display: flex; gap: 10px; }
+    .edit { background: transparent; color: #2858a8; padding: 7px 9px; }
+    #message { min-height: 1.4em; margin: 0 0 8px; color: #a13d3d; }
+    [hidden] { display: none; }
+    td { overflow-wrap: anywhere; }
+    @media (max-width: 520px) { form { grid-template-columns: 1fr; } table { min-width: 0; font-size: .9rem; } th, td { padding: 10px 4px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>🎁 Suivi des cadeaux</h1>
+    <p>Ajoute chaque cadeau avec le formulaire. Touche ✏️ pour le modifier. Le total se met à jour automatiquement.</p>
+    <form id="gift-form" novalidate>
+      <label>Personne<input id="person" type="text" autocomplete="off" placeholder="Nom"></label>
+      <label>Cadeau<input id="gift" type="text" autocomplete="off" placeholder="Idée de cadeau"></label>
+      <label>Prix (€)<input id="price" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+      <div class="form-actions">
+        <button class="add" type="submit" id="submit">+ Ajouter</button>
+        <button class="clear" type="button" id="cancel" hidden>Annuler</button>
+      </div>
+    </form>
+    <p id="message" role="alert"></p>
+    <div class="table-wrap">
+      <table aria-label="Liste des cadeaux">
+        <thead>
+          <tr><th scope="col">Personne</th><th scope="col">Cadeau</th><th scope="col">Prix (€)</th><th scope="col" aria-label="Actions"></th></tr>
+        </thead>
+        <tbody id="gift-rows"></tbody>
+        <tfoot>
+          <tr><td colspan="2">Total</td><td class="price-cell" id="total">0,00 €</td><td></td></tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="actions">
+      <button class="clear" type="button" id="clear-all">Tout effacer</button>
+    </div>
+    <div class="hint">Le prix peut rester vide. La liste est enregistrée dans ce navigateur, quand il le permet.</div>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const euro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+    const KEY = 'suivi-cadeaux';
+    let items = [];
+    let editing = null;   // objet en cours de modification
+    let armed = false;    // confirmation de « Tout effacer »
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY));
+      if (Array.isArray(saved)) items = saved;
+    } catch (e) {}
+
+    function save() {
+      try { localStorage.setItem(KEY, JSON.stringify(items)); } catch (e) {}
+    }
+
+    function button(text, cls, label, action) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = text; b.className = cls;
+      b.title = label; b.setAttribute('aria-label', label);
+      b.addEventListener('click', action);
+      return b;
+    }
+
+    function render() {
+      $('gift-rows').replaceChildren(...items.map(item => {
+        const tr = document.createElement('tr');
+        [item.person, item.gift, item.price === null ? '—' : euro.format(item.price)]
+          .forEach(text => tr.insertCell().textContent = text);
+        tr.cells[2].className = 'price-cell';
+        tr.insertCell().append(
+          button('✏️', 'edit', 'Modifier', () => startEdit(item)),
+          button('✕', 'delete', 'Supprimer', () => {
+            items = items.filter(i => i !== item);
+            if (editing === item) resetForm();
+            save(); render();
+          }));
+        return tr;
+      }));
+      $('total').textContent = euro.format(items.reduce((sum, i) => sum + (i.price || 0), 0));
+    }
+
+    function startEdit(item) {
+      editing = item;
+      $('person').value = item.person;
+      $('gift').value = item.gift;
+      $('price').value = item.price === null ? '' : String(item.price).replace('.', ',');
+      $('submit').textContent = 'Enregistrer';
+      $('cancel').hidden = false;
+      $('message').textContent = '';
+      $('gift-form').scrollIntoView({ block: 'nearest' });
+      $('person').focus();
+    }
+
+    function resetForm() {
+      editing = null;
+      $('gift-form').reset();
+      $('submit').textContent = '+ Ajouter';
+      $('cancel').hidden = true;
+      $('message').textContent = '';
+    }
+
+    $('gift-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const person = $('person').value.trim();
+      const gift = $('gift').value.trim();
+      const raw = $('price').value.replace(/[\s€]/g, '').replace(',', '.');
+      if (!person && !gift) { $('message').textContent = 'Indique au moins un nom ou un cadeau.'; return; }
+      if (raw && !/^(\d+(\.\d*)?|\.\d+)$/.test(raw)) { $('message').textContent = 'Prix non reconnu (exemple : 12,50).'; return; }
+      const data = { person, gift, price: raw ? Number(raw) : null };
+      if (editing) Object.assign(editing, data); else items.push(data);
+      save(); resetForm(); render();
+      $('person').focus();
+    });
+
+    $('cancel').addEventListener('click', resetForm);
+
+    $('clear-all').addEventListener('click', () => {
+      if (!items.length) return;
+      if (!armed) {
+        armed = true;
+        $('clear-all').textContent = 'Confirmer l’effacement ?';
+        setTimeout(() => { armed = false; $('clear-all').textContent = 'Tout effacer'; }, 4000);
+        return;
+      }
+      armed = false;
+      $('clear-all').textContent = 'Tout effacer';
+      items = []; resetForm(); save(); render();
+    });
+
+    render();
+  </script>
+</body>
+</html>
